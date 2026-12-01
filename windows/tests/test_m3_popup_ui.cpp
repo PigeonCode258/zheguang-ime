@@ -1000,6 +1000,62 @@ void testSkinPackageAndStyledLayouts() {
     ZG_CHECK(nsLo.imagePanels[0].rect.right <= static_cast<float>(nsLo.widthPx) + 0.5f);
     ZG_CHECK(nsLo.imagePanels[0].rect.bottom <= static_cast<float>(nsLo.heightPx) + 0.5f);
   }
+
+  // 12. Highlighted candidate index (M3 horizontal/vertical, image-skinned horizontal/vertical) & resolvePopupIsVertical
+  {
+    PopupState hlPs = ps;
+    hlPs.highlightedIndex = 1;
+
+    // M3 Horizontal
+    PopupStyleContext m3H;
+    m3H.skin = zg::SkinTokens::fromPreset("default", false);
+    m3H.config.orientation = "horizontal";
+    const PopupLayout m3HLo = computePopupLayoutStyled(hlPs, m3H, 96, workArea, m96);
+    ZG_CHECK(m3HLo.slots.size() >= 2);
+    ZG_CHECK(!m3HLo.slots[0].isBold && !m3HLo.slots[0].strong);
+    ZG_CHECK(m3HLo.slots[1].isBold && m3HLo.slots[1].strong);
+
+    // M3 Vertical
+    PopupStyleContext m3V = m3H;
+    m3V.config.orientation = "vertical";
+    const PopupLayout m3VLo = computePopupLayoutStyled(hlPs, m3V, 96, workArea, m96);
+    ZG_CHECK(m3VLo.slots.size() >= 2);
+    ZG_CHECK(!m3VLo.slots[0].isBold && !m3VLo.slots[0].strong);
+    ZG_CHECK(m3VLo.slots[1].isBold && m3VLo.slots[1].strong);
+
+    // Image-Skinned Horizontal & Vertical
+    SkinPackage hlPkg = pkg;
+    hlPkg.horizontalCombined.highlightImage = "hi.png";
+    hlPkg.verticalCombined.highlightImage = "hi_v.png";
+    hlPkg.display.firstBold = true;
+
+    PopupStyleContext imgH = h1Ctx;
+    imgH.package = &hlPkg;
+    imgH.config.orientation = "horizontal";
+    const PopupLayout imgHLo = computePopupLayoutStyled(hlPs, imgH, 96, workArea, m96);
+    ZG_CHECK(imgHLo.slots.size() >= 2);
+    ZG_CHECK(!imgHLo.slots[0].strong && imgHLo.slots[0].highlightImage.empty());
+    ZG_CHECK(imgHLo.slots[1].strong && imgHLo.slots[1].isBold &&
+             imgHLo.slots[1].highlightImage == "hi.png");
+
+    PopupStyleContext imgV = imgH;
+    imgV.config.orientation = "vertical";
+    const PopupLayout imgVLo = computePopupLayoutStyled(hlPs, imgV, 96, workArea, m96);
+    ZG_CHECK(imgVLo.vertical);
+    ZG_CHECK(imgVLo.slots.size() >= 2);
+    ZG_CHECK(!imgVLo.slots[0].strong && imgVLo.slots[0].highlightImage.empty());
+    ZG_CHECK(imgVLo.slots[1].strong && imgVLo.slots[1].isBold &&
+             imgVLo.slots[1].highlightImage == "hi_v.png");
+
+    // resolvePopupIsVertical fallback: horizontal-only package falls back to horizontal when vertical requested
+    SkinPackage hOnlyPkg = pkg;
+    hOnlyPkg.verticalCombined = {};
+    hOnlyPkg.verticalSplit = {};
+    SkinConfig vCfg;
+    vCfg.orientation = "vertical";
+    ZG_CHECK(resolvePopupIsVertical(vCfg, nullptr) == true);
+    ZG_CHECK(resolvePopupIsVertical(vCfg, &hOnlyPkg) == false);
+  }
 }
 
 void testFloatingStatusBarClickToggle() {

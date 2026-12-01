@@ -47,6 +47,13 @@ class MacPopupPresenter final : public zg::server::IPopupPresenter,
   void update(const zg::server::PopupState& state) override;
   void hide() override;
   void onSkinSettingsChanged() override;
+  bool effectiveVerticalLayout(bool configuredVertical) const override {
+    if (skinDirty_) {
+      return configuredVertical;
+    }
+    return zg::server::resolvePopupIsVertical(
+        skinConfig_, skinPackage_.has_value() ? &(*skinPackage_) : nullptr);
+  }
   void warmupForCaret(const zg::ipc::WireRect& caret) override;
 
   // ITextMeasurer (in device pixels relative to current dpi_)

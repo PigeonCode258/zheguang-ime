@@ -22,7 +22,7 @@ esac
 
 VER_NAME="$(grep '^versionName=' "$MAC_ROOT/version.properties" | cut -d= -f2- | tr -d '[:space:]')"
 VER_CODE="$(grep '^versionCode=' "$MAC_ROOT/version.properties" | cut -d= -f2- | tr -d '[:space:]')"
-VER_NAME="${VER_NAME:-0.5.2}"
+VER_NAME="${VER_NAME:-0.5.3}"
 VER_CODE="${VER_CODE:-1}"
 
 SIGN_ID="${ZG_SIGN_IDENTITY:--}"

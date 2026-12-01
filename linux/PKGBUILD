@@ -4,7 +4,7 @@
 # 从本地源码树构建晢珖的 fcitx5 插件（AUR 用）。
 # 用法：把仓库放进本目录（或改 _srcdir），makepkg -si
 pkgname=zheguang-fcitx5
-pkgver=0.5.2
+pkgver=0.5.3
 pkgrel=1
 pkgdesc='晢珖输入法：fcitx5 拼音输入插件（librime 后端）'
 arch=('x86_64' 'aarch64')

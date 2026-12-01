@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 
-set(ZG_VERSION_NAME "0.5.2")
+set(ZG_VERSION_NAME "0.5.3")
 set(ZG_VERSION_CODE "1")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/version.properties")
   file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/version.properties" _zg_ver_lines)

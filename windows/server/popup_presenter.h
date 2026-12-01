@@ -29,6 +29,7 @@ struct PopupState {
   std::string preedit;
   uint32_t preeditCaretBytes = 0;
   std::vector<PopupCandidateView> candidates;
+  int highlightedIndex = 0;
   int page = 0;
   int totalPages = 0;
   bool hasPrevPage = false;
@@ -53,6 +54,9 @@ class IPopupPresenter {
   virtual void update(const PopupState& state) = 0;
   virtual void hide() = 0;
   virtual void onSkinSettingsChanged() = 0;
+  virtual bool effectiveVerticalLayout(bool configuredVertical) const {
+    return configuredVertical;
+  }
   virtual void warmupForCaret(const ipc::WireRect& /*caret*/) {}
   virtual bool snapshotFrame(uint64_t /*sessionId*/,
                              uint64_t /*lastRevision*/,

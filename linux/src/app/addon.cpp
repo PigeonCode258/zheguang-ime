@@ -92,9 +92,9 @@ bool panelHasOverlayMessage(const Panel &panel) {
 }
 
 template <typename List>
-void selectFirstCandidate(List *list) {
-  if constexpr (requires(List *l) { l->setCursorIndex(0); }) {
-    list->setCursorIndex(0);
+void setCandidateCursor(List *list, int index) {
+  if constexpr (requires(List *l, int idx) { l->setCursorIndex(idx); }) {
+    list->setCursorIndex(index);
   }
 }
 
@@ -199,6 +199,18 @@ zg::KeyKind keyKindOf(uint32_t sym) {
     case FcitxKey_Tab:
     case FcitxKey_ISO_Left_Tab:
       return zg::KeyKind::Tab;
+    case FcitxKey_Left:
+    case FcitxKey_KP_Left:
+      return zg::KeyKind::Left;
+    case FcitxKey_Right:
+    case FcitxKey_KP_Right:
+      return zg::KeyKind::Right;
+    case FcitxKey_Up:
+    case FcitxKey_KP_Up:
+      return zg::KeyKind::Up;
+    case FcitxKey_Down:
+    case FcitxKey_KP_Down:
+      return zg::KeyKind::Down;
     default:
       return isPunctKey(sym) ? zg::KeyKind::Punctuation : zg::KeyKind::None;
   }
@@ -256,6 +268,7 @@ class ZheGuangState : public InputContextProperty {
   int64_t session = 0;
   zg::Candidates assembled;
   int page = 0;
+  int highlighted = 0;
   int fetchLimit = 0;
   std::string spelledInput;
   // 部分选字攒下的文字与拼音，整串选完时合成一条学习词
@@ -764,6 +777,7 @@ class ZheGuangEngine : public InputMethodEngineV2 {
     }
     state->assembled.clear();
     state->page = 0;
+    state->highlighted = 0;
     state->fetchLimit = 0;
     state->literals.clear();
     state->englishWord.clear();
@@ -1252,6 +1266,7 @@ class ZheGuangEngine : public InputMethodEngineV2 {
       if (ensureSession(state)) {
         applySchema(state, /*forceSelect=*/false, reason);
         state->page = 0;
+        state->highlighted = 0;
         update(target, state);
       }
     }
@@ -1619,6 +1634,23 @@ class ZheGuangEngine : public InputMethodEngineV2 {
     return settings_.extraValue("skin_orientation") == "vertical"
                ? CandidateLayoutHint::Vertical
                : CandidateLayoutHint::Horizontal;
+  }
+
+  bool isVerticalCandidateList() const {
+    if (linuxSkinEnabled()) {
+      return settings_.extraValue("skin_orientation") == "vertical";
+    }
+    if (instance_ != nullptr) {
+      if (auto *classicui = instance_->addonManager().addon("classicui", false);
+          classicui != nullptr && classicui->getConfig() != nullptr) {
+        RawConfig raw;
+        classicui->getConfig()->save(raw);
+        if (const auto *val = raw.valueByPath("Vertical Candidate List")) {
+          return *val == "True" || *val == "true" || *val == "1";
+        }
+      }
+    }
+    return settings_.extraValue("skin_orientation") == "vertical";
   }
 
   std::string formatCandidateLabel(int oneBased) const {
@@ -2396,10 +2428,11 @@ void ZheGuangEngine::update(InputContext *ic, ZheGuangState *state) {
     state->assembled = zg::englishWordCandidates(
         state->englishWord, std::max(settings_.candidateLimit, 40));
     state->spelledInput = state->englishWord;
-    if (state->page * settings_.pageSize >=
-        static_cast<int>(state->assembled.size())) {
-      state->page = 0;
-    }
+    const zg::CandidateCursor clamped = zg::clampCandidateCursor(
+        {state->page, state->highlighted},
+        static_cast<int>(state->assembled.size()), settings_.pageSize);
+    state->page = clamped.page;
+    state->highlighted = clamped.highlighted;
     setPreeditDisplay(ic, state->englishWord);
     auto candidateList = std::make_unique<CommonCandidateList>();
     candidateList->setPageSize(256);
@@ -2421,7 +2454,7 @@ void ZheGuangEngine::update(InputContext *ic, ZheGuangState *state) {
     }
     candidateList->setLabels(labels);
     if (candidateList->size() > 0) {
-      selectFirstCandidate(candidateList.get());
+      setCandidateCursor(candidateList.get(), state->highlighted);
 #if ZG_HAS_FCITX_CANDIDATE_ACTION
       auto icRef = ic->watch();
       candidateList->setActionableImpl(
@@ -2516,9 +2549,11 @@ void ZheGuangEngine::update(InputContext *ic, ZheGuangState *state) {
     }
     state->demote.setApplied(demotedApplied);
     state->spelledInput = input;
-    if (state->page * settings_.pageSize >= static_cast<int>(state->assembled.size())) {
-      state->page = 0;
-    }
+    const zg::CandidateCursor clamped = zg::clampCandidateCursor(
+        {state->page, state->highlighted},
+        static_cast<int>(state->assembled.size()), settings_.pageSize);
+    state->page = clamped.page;
+    state->highlighted = clamped.highlighted;
 
     bool selected = false;
     const std::string display =
@@ -2552,8 +2587,8 @@ void ZheGuangEngine::update(InputContext *ic, ZheGuangState *state) {
     }
     candidateList->setLabels(labels);
     if (candidateList->size() > 0) {
-      // 光标默认是 -1（谁都不高亮）；这里每页自己分，首位就是空格会选的那条，要高亮
-      selectFirstCandidate(candidateList.get());
+      // 光标默认是 -1（谁都不高亮）；按当前页高亮下标设置光标
+      setCandidateCursor(candidateList.get(), state->highlighted);
 #if ZG_HAS_FCITX_CANDIDATE_ACTION
       auto icRef = ic->watch();
       candidateList->setActionableImpl(
@@ -2581,6 +2616,7 @@ void ZheGuangEngine::update(InputContext *ic, ZheGuangState *state) {
     panel.setCandidateList(nullptr);
     state->assembled.clear();
     state->page = 0;
+    state->highlighted = 0;
     applyHorizontalSkinRowGuard(ic, true, false);
     ic->updatePreedit();
     ic->updateUserInterface(UserInterfaceComponent::InputPanel);
@@ -2590,6 +2626,7 @@ void ZheGuangEngine::update(InputContext *ic, ZheGuangState *state) {
   // 不在组字：没有候选，把候选栏收起来
   state->assembled.clear();
   state->page = 0;
+  state->highlighted = 0;
   state->fetchLimit = 0;
   state->spelledInput.clear();
   state->literals.clear();
@@ -2716,9 +2753,16 @@ void ZheGuangEngine::commitFirstCandidate(InputContext *ic,
     return;
   }
   if (!state->englishWord.empty()) {
-    const std::string text = !state->assembled.empty()
-                                 ? state->assembled.front().text
-                                 : state->englishWord;
+    const int pageSize = std::max(1, settings_.pageSize);
+    const int slot = state->assembled.empty()
+                         ? 0
+                         : std::clamp(state->page * pageSize + state->highlighted,
+                                      0,
+                                      static_cast<int>(state->assembled.size()) - 1);
+    const std::string text =
+        !state->assembled.empty()
+            ? state->assembled[static_cast<size_t>(slot)].text
+            : state->englishWord;
     ic->commitString(text);
     state->lastCommittedChunk += text;
     state->smartPunct.onTextCommitted(text);
@@ -2731,6 +2775,7 @@ void ZheGuangEngine::commitFirstCandidate(InputContext *ic,
     state->englishWord.clear();
     state->assembled.clear();
     state->page = 0;
+    state->highlighted = 0;
     state->fetchLimit = 0;
     state->spelledInput.clear();
     state->literals.clear();
@@ -2742,7 +2787,10 @@ void ZheGuangEngine::commitFirstCandidate(InputContext *ic,
   if (state->assembled.empty()) {
     return;
   }
-  const zg::Candidate first = state->assembled.front();
+  const int pageSize = std::max(1, settings_.pageSize);
+  const int slot = std::clamp(state->page * pageSize + state->highlighted, 0,
+                              static_cast<int>(state->assembled.size()) - 1);
+  const zg::Candidate first = state->assembled[static_cast<size_t>(slot)];
   state->spelledInput = engine().input(state->session);
   bool splitWord = false;
   const std::string trailing =
@@ -2778,13 +2826,14 @@ void ZheGuangEngine::commitFirstCandidate(InputContext *ic,
     zg::EnglishLearned::instance().learn(first.text);
   }
   state->directEnglish.reset();
-  if (!splitWord && !first.text.empty()) {
+  if (slot == 0 && !splitWord && !first.text.empty()) {
     state->demote.onTopCommit(first.text, trailing);
   } else {
     state->demote.onNonTopCommit();
   }
   state->assembled.clear();
   state->page = 0;
+  state->highlighted = 0;
   state->fetchLimit = 0;
   state->spelledInput.clear();
   state->literals.clear();
@@ -2818,6 +2867,7 @@ bool ZheGuangEngine::selectSlot(InputContext *ic, ZheGuangState *state,
     active->englishWord.clear();
     active->assembled.clear();
     active->page = 0;
+    active->highlighted = 0;
     active->fetchLimit = 0;
     active->spelledInput.clear();
     active->literals.clear();
@@ -2895,6 +2945,7 @@ bool ZheGuangEngine::selectSlot(InputContext *ic, ZheGuangState *state,
     }
     active->assembled.clear();
     active->page = 0;
+    active->highlighted = 0;
     active->fetchLimit = 0;
     active->spelledInput.clear();
     active->literals.clear();
@@ -2912,6 +2963,7 @@ bool ZheGuangEngine::selectSlot(InputContext *ic, ZheGuangState *state,
     }
     // 部分选字后候选整批换成剩余编码的，页码与读取上限跟着复位
     active->page = 0;
+    active->highlighted = 0;
     active->fetchLimit = 0;
     update(ic, active);
   }
@@ -2966,6 +3018,7 @@ void ZheGuangEngine::commitPlainAndReset(InputContext *ic, ZheGuangState *state,
   state->spelledInput.clear();
   state->assembled.clear();
   state->page = 0;
+  state->highlighted = 0;
   state->fetchLimit = 0;
   clearPicked(state);
   ic->inputPanel().reset();
@@ -3054,6 +3107,7 @@ void ZheGuangEngine::commitPreview(InputContext *ic, ZheGuangState *state) {
           if (engine().input(state->session).empty()) {
             state->assembled.clear();
             state->page = 0;
+            state->highlighted = 0;
             state->fetchLimit = 0;
             state->spelledInput.clear();
             state->literals.clear();
@@ -3080,6 +3134,7 @@ void ZheGuangEngine::clearComposition(InputContext *ic, ZheGuangState *state) {
   state->spelledInput.clear();
   state->assembled.clear();
   state->page = 0;
+  state->highlighted = 0;
   state->fetchLimit = 0;
   clearPicked(state);
   ic->inputPanel().reset();
@@ -3216,6 +3271,7 @@ void ZheGuangEngine::toggleAsciiModeByShortcut(InputContext *ic,
   }
   toggleOption(ic, state, "ascii_mode");
   state->page = 0;
+  state->highlighted = 0;
   update(ic, state);
   updateStatusArea(ic);
   instance_->showInputMethodInformation(ic);
@@ -3289,6 +3345,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
       state->literals.empty()) {
     if (syncSessionSchema(state, "key")) {
       state->page = 0;
+      state->highlighted = 0;
     }
   }
   const Key key = event.key();
@@ -3332,6 +3389,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
                                          shift, super, sym)) {
       if (state->page > 0) {
         --state->page;
+        state->highlighted = 0;
         update(ic, state);
       }
       event.filterAndAccept();
@@ -3342,6 +3400,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
       if ((state->page + 1) * settings_.pageSize <
           static_cast<int>(state->assembled.size())) {
         ++state->page;
+        state->highlighted = 0;
         update(ic, state);
       }
       event.filterAndAccept();
@@ -3465,6 +3524,8 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
   probe.hasCandidates = !state->assembled.empty();
   probe.hasNextPage = (state->page + 1) * pageSize < total;
   probe.hasPrevPage = state->page > 0;
+  probe.verticalCandidates = isVerticalCandidateList();
+  probe.highlightedSlot = state->highlighted;
   probe.shift = rawShift;
   // 微软双拼的 -ing 挂在分号上
   probe.semicolonInCode = settings_.schema == "zheguang_microsoft";
@@ -3491,6 +3552,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
       if (sym == FcitxKey_BackSpace) {
         state->englishWord.pop_back();
         state->page = 0;
+        state->highlighted = 0;
         update(ic, state);
         event.filterAndAccept();
         return;
@@ -3502,6 +3564,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
         state->demote.onComposingInput();
         state->smartPunct.onComposingInput();
         state->page = 0;
+        state->highlighted = 0;
         update(ic, state);
         event.filterAndAccept();
         return;
@@ -3515,6 +3578,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
       state->demote.onComposingInput();
       state->smartPunct.onComposingInput();
       state->page = 0;
+      state->highlighted = 0;
       update(ic, state);
       event.filterAndAccept();
       return;
@@ -3543,6 +3607,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
     state->literals.push_back(std::move(literal));
     recordKeySym(sym);
     state->page = 0;
+    state->highlighted = 0;
     update(ic, state);
     event.filterAndAccept();
     return;
@@ -3554,6 +3619,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
     state->literals.pop_back();
     recordKeySym(sym);
     state->page = 0;
+    state->highlighted = 0;
     update(ic, state);
     event.filterAndAccept();
     return;
@@ -3662,14 +3728,29 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
                      << (total + pageSize - 1) / pageSize << " 页）";
       }
       ++state->page;
+      state->highlighted = 0;
       update(ic, state);
       event.filterAndAccept();
       return;
     case zg::KeyAction::PrevPage:
       --state->page;
+      state->highlighted = 0;
       update(ic, state);
       event.filterAndAccept();
       return;
+    case zg::KeyAction::NextCandidate:
+    case zg::KeyAction::PrevCandidate: {
+      zg::CandidateCursor cursor{state->page, state->highlighted};
+      const int delta =
+          (decision.action == zg::KeyAction::NextCandidate) ? 1 : -1;
+      if (zg::moveCandidateCursor(cursor, delta, total, pageSize)) {
+        state->page = cursor.page;
+        state->highlighted = cursor.highlighted;
+        update(ic, state);
+      }
+      event.filterAndAccept();
+      return;
+    }
     case zg::KeyAction::Punctuation:
       recordKeySym(sym);
       handlePunctuation(ic, state, sym);
@@ -3685,6 +3766,7 @@ void ZheGuangEngine::handleKeyEvent(KeyEvent &event) {
       if (engine().processKey(state->session, static_cast<int>(sym), mask)) {
         // 组字内容变了，候选回到第一页
         state->page = 0;
+        state->highlighted = 0;
         update(ic, state);
         event.filterAndAccept();
       } else if (!probe.composing && sym == FcitxKey_BackSpace) {

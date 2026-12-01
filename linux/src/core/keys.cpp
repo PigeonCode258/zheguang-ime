@@ -3,7 +3,45 @@
 
 #include "core/keys.h"
 
+#include <algorithm>
+
 namespace zg {
+
+CandidateCursor clampCandidateCursor(CandidateCursor cursor, int total,
+                                     int pageSize) {
+  if (total <= 0) {
+    return CandidateCursor{0, 0};
+  }
+  const int safePageSize = pageSize > 0 ? pageSize : 1;
+  const int maxPage = (total - 1) / safePageSize;
+  int page = cursor.page;
+  if (page < 0 || page > maxPage) {
+    page = 0;
+  }
+  const int pageCount = std::min(safePageSize, total - page * safePageSize);
+  const int highlighted =
+      std::clamp(cursor.highlighted, 0, std::max(0, pageCount - 1));
+  return CandidateCursor{page, highlighted};
+}
+
+bool moveCandidateCursor(CandidateCursor &cursor, int delta, int total,
+                         int pageSize) {
+  if (total <= 0) {
+    const bool changed = cursor.page != 0 || cursor.highlighted != 0;
+    cursor = CandidateCursor{0, 0};
+    return changed;
+  }
+  const int safePageSize = pageSize > 0 ? pageSize : 1;
+  const CandidateCursor clamped = clampCandidateCursor(cursor, total, safePageSize);
+  const int curGlobal = clamped.page * safePageSize + clamped.highlighted;
+  const int nextGlobal = std::clamp(curGlobal + delta, 0, total - 1);
+  const CandidateCursor next{nextGlobal / safePageSize,
+                             nextGlobal % safePageSize};
+  const bool changed =
+      next.page != cursor.page || next.highlighted != cursor.highlighted;
+  cursor = next;
+  return changed;
+}
 
 KeyDecision decideKey(const KeyInput &input) {
   KeyDecision decision;
@@ -33,11 +71,12 @@ KeyDecision decideKey(const KeyInput &input) {
         }
         return decision;
       case KeyKind::Space:
-        // 组字中空格一律落字：有候选选首选，没候选按原文上屏
+        // 组字中空格一律落字：有候选选当前高亮项，没候选按原文上屏
         decision.action = input.hasCandidates ? KeyAction::SelectSlot
                                               : KeyAction::CommitRaw;
         if (input.hasCandidates) {
-          decision.slot = 0;
+          decision.slot =
+              input.highlightedSlot >= 0 ? input.highlightedSlot : 0;
         }
         return decision;
       case KeyKind::Tab:
@@ -58,6 +97,32 @@ KeyDecision decideKey(const KeyInput &input) {
       case KeyKind::PagePrev:
         decision.action = input.hasPrevPage ? KeyAction::PrevPage
                                            : KeyAction::Swallow;
+        return decision;
+      case KeyKind::Left:
+      case KeyKind::Right:
+      case KeyKind::Up:
+      case KeyKind::Down:
+        if (input.shift || !input.hasCandidates) {
+          decision.action = KeyAction::Swallow;
+          return decision;
+        }
+        if (!input.verticalCandidates) {
+          if (input.kind == KeyKind::Left) {
+            decision.action = KeyAction::PrevCandidate;
+          } else if (input.kind == KeyKind::Right) {
+            decision.action = KeyAction::NextCandidate;
+          } else {
+            decision.action = KeyAction::Swallow;
+          }
+        } else {
+          if (input.kind == KeyKind::Up) {
+            decision.action = KeyAction::PrevCandidate;
+          } else if (input.kind == KeyKind::Down) {
+            decision.action = KeyAction::NextCandidate;
+          } else {
+            decision.action = KeyAction::Swallow;
+          }
+        }
         return decision;
       case KeyKind::Punctuation:
         // 组字中 ' 是分音节符、微软双拼的 ; 是 -ing 的韵母键，都交给引擎；

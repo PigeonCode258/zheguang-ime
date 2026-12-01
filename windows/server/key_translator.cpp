@@ -14,7 +14,9 @@ constexpr uint32_t kSymReturn = 0xFF0Du;
 constexpr uint32_t kSymEscape = 0xFF1Bu;
 constexpr uint32_t kSymPageUp = 0xFF55u;
 constexpr uint32_t kSymPageDown = 0xFF56u;
+constexpr uint32_t kSymLeft = 0xFF51u;
 constexpr uint32_t kSymUp = 0xFF52u;
+constexpr uint32_t kSymRight = 0xFF53u;
 constexpr uint32_t kSymDown = 0xFF54u;
 
 zg::KeyKind classifyPrintableAscii(uint32_t ch) {
@@ -167,7 +169,7 @@ TranslatedKey translateKey(const zg::ipc::WireKeyEvent& ev) {
       return out;
     case VK_DOWN:
       out.sym = kSymDown;
-      out.kind = zg::KeyKind::None;
+      out.kind = zg::KeyKind::Down;
       return out;
     case VK_PRIOR:
       out.sym = kSymPageUp;
@@ -175,10 +177,16 @@ TranslatedKey translateKey(const zg::ipc::WireKeyEvent& ev) {
       return out;
     case VK_UP:
       out.sym = kSymUp;
-      out.kind = zg::KeyKind::None;
+      out.kind = zg::KeyKind::Up;
       return out;
     case VK_LEFT:
+      out.sym = kSymLeft;
+      out.kind = zg::KeyKind::Left;
+      return out;
     case VK_RIGHT:
+      out.sym = kSymRight;
+      out.kind = zg::KeyKind::Right;
+      return out;
     case VK_HOME:
     case VK_END:
       out.sym = 0;

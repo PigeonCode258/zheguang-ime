@@ -983,6 +983,115 @@ int runTests() {
     sendEnd(eng, 13, s);
   }
 
+  // 11. Arrow-key candidate selection (Horizontal Left/Right, Vertical Up/Down, cross-page, Space/Punct commit, Ctrl+Delete, paging priority)
+  {
+    const uint64_t s = sendHello(eng, 14);
+
+    // (a) Horizontal mode: Right/Left moves highlightedIndex across page boundary; Up/Down swallowed; Space commits highlighted
+    ZG_CHECK(zg::writeFile(zg::settingsFilePath(),
+                         "schema=zheguang_pinyin\n"
+                         "skin_orientation=horizontal\n"
+                         "page_size=3\n"
+                         "page_prev_shortcuts=Minus\n"
+                         "page_next_shortcuts=Equal\n"
+                         "delete_candidate_shortcut=Ctrl+Delete\n"));
+    eng.onIdleTick();
+    // Idle arrows pass through
+    auto idleLeft = sendKey(eng, 14, s, 0, VK_LEFT);
+    ZG_CHECK(idleLeft.eaten == 0);
+    for (char c : std::string("ni")) sendKey(eng, 14, s, c, c);
+    ZG_CHECK(popup->visible && popup->lastState.candidates.size() == 3);
+    ZG_CHECK(popup->lastState.page == 0 && popup->lastState.highlightedIndex == 0);
+
+    // Up/Down swallowed in horizontal mode without moving highlight
+    auto hUp = sendKey(eng, 14, s, 0, VK_UP);
+    ZG_CHECK(hUp.eaten == 1 && popup->lastState.highlightedIndex == 0);
+    auto hDown = sendKey(eng, 14, s, 0, VK_DOWN);
+    ZG_CHECK(hDown.eaten == 1 && popup->lastState.highlightedIndex == 0);
+
+    // Move right 3 times: 0->1->2->(page 1, idx 0)
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 0 && popup->lastState.highlightedIndex == 1);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 0 && popup->lastState.highlightedIndex == 2);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 1 && popup->lastState.highlightedIndex == 0);
+    const std::string page1First = popup->lastState.candidates[0].text;
+
+    // Move left back to page 0 last item, then right back to page 1 item 0 and Space commits it
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_LEFT).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 0 && popup->lastState.highlightedIndex == 2);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 1 && popup->lastState.highlightedIndex == 0);
+    auto spaceCommit = sendKey(eng, 14, s, ' ', VK_SPACE);
+    ZG_CHECK(spaceCommit.eaten == 1 && spaceCommit.commitTextUTF8 == page1First);
+
+    // Punctuation commits highlighted candidate + punctuation
+    for (char c : std::string("ni")) sendKey(eng, 14, s, c, c);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1);
+    ZG_CHECK(popup->lastState.highlightedIndex == 1);
+    const std::string secondCand = popup->lastState.candidates[1].text;
+    auto punctCommit = sendKey(eng, 14, s, ',', VK_OEM_COMMA);
+    ZG_CHECK(punctCommit.eaten == 1 &&
+             punctCommit.commitTextUTF8 == secondCand + "\xEF\xBC\x8C");
+
+    // Ctrl+Delete deletes highlighted multi-char candidate (2+ Hanzi word)
+    for (char c : std::string("shijie")) sendKey(eng, 14, s, c, c);
+    ZG_CHECK(popup->visible && popup->lastState.candidates.size() >= 2);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1);
+    ZG_CHECK(popup->lastState.highlightedIndex == 1);
+    const std::string secondWord = popup->lastState.candidates[1].text;
+    auto delSecond = sendKey(eng, 14, s, 0, VK_DELETE, kModCtrl);
+    ZG_CHECK(delSecond.eaten == 1 && popup->visible && popup->lastState.candidates.size() >= 2);
+    ZG_CHECK(popup->lastState.candidates[1].text != secondWord);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_ESCAPE).eaten == 1);
+
+    // (b) Vertical mode: Down/Up moves highlightedIndex; Left/Right swallowed
+    ZG_CHECK(zg::writeFile(zg::settingsFilePath(),
+                         "schema=zheguang_pinyin\n"
+                         "skin_orientation=vertical\n"
+                         "page_size=3\n"
+                         "page_prev_shortcuts=Minus\n"
+                         "page_next_shortcuts=Equal\n"));
+    eng.onIdleTick();
+    for (char c : std::string("nihao")) sendKey(eng, 14, s, c, c);
+    ZG_CHECK(popup->visible && popup->lastState.highlightedIndex == 0);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_LEFT).eaten == 1 && popup->lastState.highlightedIndex == 0);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_RIGHT).eaten == 1 && popup->lastState.highlightedIndex == 0);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_DOWN).eaten == 1 && popup->lastState.highlightedIndex == 1);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_UP).eaten == 1 && popup->lastState.highlightedIndex == 0);
+    sendKey(eng, 14, s, 0, VK_ESCAPE);
+
+    // (c) Configured paging shortcuts (Up/Down) take priority over vertical candidate movement
+    ZG_CHECK(zg::writeFile(zg::settingsFilePath(),
+                         "schema=zheguang_pinyin\n"
+                         "skin_orientation=vertical\n"
+                         "page_size=3\n"
+                         "page_prev_shortcuts=Up\n"
+                         "page_next_shortcuts=Down\n"));
+    eng.onIdleTick();
+    for (char c : std::string("nihao")) sendKey(eng, 14, s, c, c);
+    ZG_CHECK(popup->visible && popup->lastState.page == 0);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_DOWN).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 1 && popup->lastState.highlightedIndex == 0);
+    ZG_CHECK(sendKey(eng, 14, s, 0, VK_UP).eaten == 1);
+    ZG_CHECK(popup->lastState.page == 0 && popup->lastState.highlightedIndex == 0);
+    sendKey(eng, 14, s, 0, VK_ESCAPE);
+
+    // Restore defaults cleanly
+    ZG_CHECK(zg::writeFile(zg::settingsFilePath(),
+                         "schema=zheguang_pinyin\n"
+                         "skin_orientation=horizontal\n"
+                         "page_size=9\n"
+                         "page_prev_shortcuts=Minus\n"
+                         "page_next_shortcuts=Equal\n"
+                         "ascii_mode_shortcut=Shift\n"
+                         "delete_candidate_shortcut=Ctrl+Delete\n"
+                         "full_shape_shortcut=none\n"));
+    eng.onIdleTick();
+    sendEnd(eng, 14, s);
+  }
+
   eng.shutdown();
   std::printf("test_server_session: all assertions passed\n");
   return 0;

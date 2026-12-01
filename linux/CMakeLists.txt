@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.20)
-project(zheguang VERSION 0.5.2 LANGUAGES CXX)
+project(zheguang VERSION 0.5.3 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -27,6 +27,7 @@ pkg_check_modules(RIME REQUIRED IMPORTED_TARGET rime)
 file(GLOB ZG_CORE_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/*.cpp)
+list(FILTER ZG_CORE_SOURCES EXCLUDE REGEX "(^|/)\\._")
 add_library(zg_core STATIC ${ZG_CORE_SOURCES})
 target_include_directories(zg_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(zg_core PUBLIC PkgConfig::RIME ZLIB::ZLIB)
@@ -38,6 +39,7 @@ if(ZG_BUILD_TESTS)
   enable_testing()
   file(GLOB ZG_TEST_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.cpp)
+  list(FILTER ZG_TEST_SOURCES EXCLUDE REGEX "(^|/)\\._")
   # test_tables 需要真数据文件，单独加参数跑
   set(ZG_DATA_TESTS test_tables)
   find_package(PkgConfig REQUIRED)

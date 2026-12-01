@@ -12,6 +12,23 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+$RequiredLibs = @(
+    "zlibstatic.lib",
+    "glog.lib",
+    "yaml-cpp.lib",
+    "snappy.lib",
+    "leveldb.lib",
+    "marisa.lib",
+    "opencc.lib"
+)
+$AllCached = ($RequiredLibs | ForEach-Object { Test-Path "$Prefix\lib\$_" } | Where-Object { -not $_ }).Count -eq 0
+$HasRime = (Test-Path "$Prefix\lib\rime.lib") -or (Test-Path "$Prefix\lib\librime.lib")
+if ($AllCached -and $HasRime) {
+    Write-Host "== Windows static /MT dependencies already cached at $Prefix =="
+    exit 0
+}
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $WorkDir) {
@@ -50,11 +67,18 @@ if (-not (Test-Path "$SrcDir\snappy")) {
 $BoostSrc = "$SrcDir\boost-$BoostVersion"
 if (-not (Test-Path $BoostSrc)) {
     $Archive = "$SrcDir\boost-$BoostVersion-cmake.tar.xz"
+    $BoostUrl = "https://github.com/boostorg/boost/releases/download/boost-$BoostVersion/boost-$BoostVersion-cmake.tar.xz"
     if (-not (Test-Path $Archive)) {
         Write-Host "== Downloading Boost $BoostVersion headers =="
-        Invoke-WebRequest -Uri "https://github.com/boostorg/boost/releases/download/boost-$BoostVersion/boost-$BoostVersion-cmake.tar.xz" -OutFile $Archive
+        Invoke-Checked { curl.exe -fSL --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 600 -o $Archive $BoostUrl }
     }
-    Invoke-Checked { tar -xf $Archive -C $SrcDir }
+    Write-Host "== Extracting Boost $BoostVersion headers =="
+    Push-Location $SrcDir
+    try {
+        Invoke-Checked { cmake -E tar xf $Archive }
+    } finally {
+        Pop-Location
+    }
 }
 
 # Apply engine-native librime patches
@@ -100,7 +124,9 @@ function Build-Dep {
         "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW",
         "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
         "-DCMAKE_INSTALL_PREFIX=$Prefix",
-        "-DCMAKE_PREFIX_PATH=$Prefix"
+        "-DCMAKE_PREFIX_PATH=$Prefix",
+        "-DCMAKE_INCLUDE_PATH=$Prefix/include",
+        "-DCMAKE_LIBRARY_PATH=$Prefix/lib"
     ) + $ExtraArgs
     Invoke-Checked { cmake @cmakeArgs }
     Invoke-Checked { cmake --build $bdir --config Release --target install --parallel }

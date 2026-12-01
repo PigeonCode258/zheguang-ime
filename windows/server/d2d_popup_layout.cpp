@@ -392,6 +392,8 @@ PopupLayout computeM3Layout(const PopupState& state,
   std::vector<MeasuredCand> measured;
   const int maxSlots =
       std::min(static_cast<int>(state.candidates.size()), std::max(1, m.maxPerPage));
+  const int activeIndex =
+      (maxSlots > 0) ? std::clamp(state.highlightedIndex, 0, maxSlots - 1) : 0;
   measured.reserve(static_cast<size_t>(maxSlots));
 
   float candidatesRowWidth = 0.0f;
@@ -405,7 +407,7 @@ PopupLayout computeM3Layout(const PopupState& state,
     mc.text = c.text;
     mc.comment = c.comment;
     mc.textWidth = measurer.measureWidth(
-        c.text, (i == 0) ? PopupFontRole::CandidateBold : PopupFontRole::CandidateNormal);
+        c.text, (i == activeIndex) ? PopupFontRole::CandidateBold : PopupFontRole::CandidateNormal);
     if (!c.comment.empty()) {
       mc.commentWidth = measurer.measureWidth(c.comment, PopupFontRole::Comment);
     }
@@ -557,10 +559,11 @@ PopupLayout computeM3Layout(const PopupState& state,
       slot.numberLabel = mc.numberLabel;
       slot.text = mc.text;
       slot.comment = mc.comment;
-      slot.isBold = (mc.index == 0);
+      const bool isActive = (mc.index == activeIndex);
+      slot.isBold = isActive;
       const bool isHovered = (hovered.kind == PopupHitKind::Slot && hovered.slotIndex == mc.index);
       const bool isPressed = (pressed.kind == PopupHitKind::Slot && pressed.slotIndex == mc.index);
-      slot.strong = (mc.index == 0) || isHovered || isPressed;
+      slot.strong = isActive || isHovered || isPressed;
       slot.pillRadiusPx = pillRadius;
       styleSlotColors(slot);
 
@@ -647,10 +650,11 @@ PopupLayout computeM3Layout(const PopupState& state,
     slot.numberLabel = mc.numberLabel;
     slot.text = mc.text;
     slot.comment = mc.comment;
-    slot.isBold = (mc.index == 0);
+    const bool isActive = (mc.index == activeIndex);
+    slot.isBold = isActive;
     const bool isHovered = (hovered.kind == PopupHitKind::Slot && hovered.slotIndex == mc.index);
     const bool isPressed = (pressed.kind == PopupHitKind::Slot && pressed.slotIndex == mc.index);
-    slot.strong = (mc.index == 0) || isHovered || isPressed;
+    slot.strong = isActive || isHovered || isPressed;
     slot.pillRadiusPx = pillRadius;
     styleSlotColors(slot);
 
@@ -691,7 +695,6 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
   const float userScale = static_cast<float>(std::clamp(cfg.scalePct, 50, 150)) / 100.0f;
   const float s = dpiScale * userScale;
 
-  const bool wantVertical = (cfg.orientation == "vertical");
   const bool wantSplit = (cfg.windowMode == "split");
   const bool showPreedit = !state.preedit.empty();
 
@@ -701,19 +704,15 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
   const CombinedScheme& v1 = pkg.verticalCombined;
   const SplitScheme& v2 = pkg.verticalSplit;
 
-  bool isVertical = wantVertical;
+  const bool isVertical = resolvePopupIsVertical(cfg, &pkg);
   bool fallbackCoverToOtherOrient = false;
   if (isVertical && !v1.hasImage() && !v2.hasCandidateImage()) {
     if (h1.hasImage() && h1.imageMode == ImageFitMode::Cover) {
       fallbackCoverToOtherOrient = true;
-    } else if (h1.hasImage() || h2.hasCandidateImage()) {
-      isVertical = false;
     }
   } else if (!isVertical && !h1.hasImage() && !h2.hasCandidateImage()) {
     if (v1.hasImage() && v1.imageMode == ImageFitMode::Cover) {
       fallbackCoverToOtherOrient = true;
-    } else if (v1.hasImage() || v2.hasCandidateImage()) {
-      isVertical = true;
     }
   }
 
@@ -823,6 +822,8 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
   // Measure candidates
   const int maxSlots = std::min(static_cast<int>(state.candidates.size()),
                                 std::max(1, style.skin.metrics.maxPerPage));
+  const int activeIndex =
+      (maxSlots > 0) ? std::clamp(state.highlightedIndex, 0, maxSlots - 1) : 0;
   std::vector<MeasuredCand> measured;
   measured.reserve(static_cast<size_t>(maxSlots));
   float horizCandsW = 0.0f;
@@ -837,8 +838,9 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
                          : measurer.measureWidth(mc.numberLabel, PopupFontRole::Number);
     mc.text = c.text;
     mc.comment = c.comment;
-    const PopupFontRole role =
-        (i == 0 && disp.firstBold) ? PopupFontRole::CandidateBold : PopupFontRole::CandidateNormal;
+    const PopupFontRole role = (i == activeIndex && disp.firstBold)
+                                   ? PopupFontRole::CandidateBold
+                                   : PopupFontRole::CandidateNormal;
     mc.textWidth = measurer.measureWidth(c.text, role);
     if (!c.comment.empty()) {
       mc.commentWidth = measurer.measureWidth(c.comment, PopupFontRole::Comment);
@@ -1868,7 +1870,7 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
       const float slotRight = std::min(x + mc.totalWidth, candClipRight);
       const bool isHovered = (hovered.kind == PopupHitKind::Slot && hovered.slotIndex == mc.index);
       const bool isPressed = (pressed.kind == PopupHitKind::Slot && pressed.slotIndex == mc.index);
-      const bool isFirst = (mc.index == 0);
+      const bool isActive = (mc.index == activeIndex);
 
       SlotLayout slot;
       slot.index = mc.index;
@@ -1878,11 +1880,11 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
       slot.numberLabel = mc.numberLabel;
       slot.text = mc.text;
       slot.comment = mc.comment;
-      slot.isBold = isFirst && disp.firstBold;
-      slot.strong = isFirst || isHovered || isPressed;
+      slot.isBold = isActive && disp.firstBold;
+      slot.strong = isActive || isHovered || isPressed;
       slot.pillRadiusPx = pillRadius;
 
-      if (isFirst && drawFirstPill) {
+      if (isActive && drawFirstPill) {
         slot.pillFillArgb = effectiveHighlightBg;
         if (useCombined && !combined.highlightImage.empty()) {
           slot.highlightImage = combined.highlightImage;
@@ -1892,8 +1894,8 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
         slot.pillFillArgb = disp.hoverPillColor;
       }
 
-      slot.textArgb = isFirst ? firstCol : candCol;
-      slot.numArgb = isFirst ? firstNumCol : numCol;
+      slot.textArgb = isActive ? firstCol : candCol;
+      slot.numArgb = isActive ? firstNumCol : numCol;
       slot.commentArgb = commentCol;
 
       float cx = x;
@@ -1919,7 +1921,7 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
       const auto& mc = measured[i];
       const bool isHovered = (hovered.kind == PopupHitKind::Slot && hovered.slotIndex == mc.index);
       const bool isPressed = (pressed.kind == PopupHitKind::Slot && pressed.slotIndex == mc.index);
-      const bool isFirst = (mc.index == 0);
+      const bool isActive = (mc.index == activeIndex);
       const float rowRight = (i == 0 && controlsShareFirstRow) ? candClipRight : panelRightMarginX;
 
       SlotLayout slot;
@@ -1930,11 +1932,11 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
       slot.numberLabel = mc.numberLabel;
       slot.text = mc.text;
       slot.comment = mc.comment;
-      slot.isBold = isFirst && disp.firstBold;
-      slot.strong = isFirst || isHovered || isPressed;
+      slot.isBold = isActive && disp.firstBold;
+      slot.strong = isActive || isHovered || isPressed;
       slot.pillRadiusPx = pillRadius;
 
-      if (isFirst && drawFirstPill) {
+      if (isActive && drawFirstPill) {
         slot.pillFillArgb = effectiveHighlightBg;
         if (useCombined && !combined.highlightImage.empty()) {
           slot.highlightImage = combined.highlightImage;
@@ -1944,8 +1946,8 @@ PopupLayout computeImageSkinnedLayout(const PopupState& state,
         slot.pillFillArgb = disp.hoverPillColor;
       }
 
-      slot.textArgb = isFirst ? firstCol : candCol;
-      slot.numArgb = isFirst ? firstNumCol : numCol;
+      slot.textArgb = isActive ? firstCol : candCol;
+      slot.numArgb = isActive ? firstNumCol : numCol;
       slot.commentArgb = commentCol;
 
       float cx = candStartX;
@@ -2411,6 +2413,29 @@ PopupLayout computePopupLayout(const PopupState& state,
   ctx.package = nullptr;
   ctx.imageSizes = nullptr;
   return computeM3Layout(state, ctx, dpi, workArea, measurer, hovered, pressed);
+}
+
+bool resolvePopupIsVertical(const SkinConfig& cfg, const SkinPackage* pkg) {
+  bool isVertical = (cfg.orientation == "vertical");
+  if (pkg == nullptr || !pkg->hasAnyCandidateImage()) {
+    return isVertical;
+  }
+  const CombinedScheme& h1 = pkg->horizontalCombined;
+  const SplitScheme& h2 = pkg->horizontalSplit;
+  const CombinedScheme& v1 = pkg->verticalCombined;
+  const SplitScheme& v2 = pkg->verticalSplit;
+  if (isVertical && !v1.hasImage() && !v2.hasCandidateImage()) {
+    if (!(h1.hasImage() && h1.imageMode == ImageFitMode::Cover) &&
+        (h1.hasImage() || h2.hasCandidateImage())) {
+      isVertical = false;
+    }
+  } else if (!isVertical && !h1.hasImage() && !h2.hasCandidateImage()) {
+    if (!(v1.hasImage() && v1.imageMode == ImageFitMode::Cover) &&
+        (v1.hasImage() || v2.hasCandidateImage())) {
+      isVertical = true;
+    }
+  }
+  return isVertical;
 }
 
 PopupLayout computePopupLayoutStyled(const PopupState& state,

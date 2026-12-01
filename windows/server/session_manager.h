@@ -37,6 +37,7 @@ struct SessionState {
   int64_t rimeSession = 0;
   zg::Candidates assembled;
   int page = 0;
+  int highlighted = 0;
   int fetchLimit = 0;
   std::string spelledInput;
   std::string pickedText;

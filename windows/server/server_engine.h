@@ -108,13 +108,14 @@ class ServerEngine final : public IPopupActions {
   bool useInlinePreedit(const SessionState& s) const {
     return settings_.embedPreedit || s.uiLess;
   }
+  bool isVerticalCandidateList() const;
   bool hasPopupContent(const SessionState& s) const;
   std::string composingDisplay(const SessionState& s,
                                const std::string& snapshotPreedit,
                                const std::string& input,
                                bool* selectedOut = nullptr) const;
   void updateSessionAndPopup(SessionState& s, bool& outShowPopup, std::string& outPreedit,
-                             bool reuseAssembled = false);
+                             bool reuseAssembled = false, bool expandLookahead = true);
   void notifyClient(const SessionState& s, uint32_t kind, uint32_t param);
   void notifyClientPopupFrame(uint64_t sessionId);
   std::string currentPreedit(const SessionState& s) const;

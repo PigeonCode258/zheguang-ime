@@ -22,6 +22,10 @@ enum class KeyKind {
   Tab,          // 组字中吃掉（桌面用户按 Tab 是想挑下一条候选，不能插制表符）
   PageNext,     // - / PageDown / Down
   PagePrev,     // = / PageUp / Up
+  Left,         // ←
+  Right,        // →
+  Up,           // ↑
+  Down,         // ↓
   Punctuation,  // 其余可打印标点
 };
 
@@ -33,6 +37,8 @@ enum class KeyAction {
   ClearComposition,// 清空组字
   NextPage,
   PrevPage,
+  NextCandidate,   // 候选游标后移（跨页自动翻到下一页第 0 项）
+  PrevCandidate,   // 候选游标前移（跨页自动翻到上一页末项）
   Punctuation,     // 落标点（组字中先落字）
   ForwardAscii,    // 英文模式下原样交给应用
   Swallow,         // 吃掉这个键但不做事（组字中的翻页键没有下一页时）
@@ -47,6 +53,8 @@ struct KeyInput {
   bool semicolonInCode = false;  // 当前方案把分号当编码键（微软双拼的 -ing）
   bool hasPrevPage = false;
   bool hasNextPage = false;
+  bool verticalCandidates = false;  // 候选列表是否为垂直排布
+  int highlightedSlot = 0;          // 当前页高亮的候选格号（0 起）
   bool onlyLiterals = false;  // 没有编码、气泡里只有攒下的原文
   bool englishWordMode = false;  // 当前正处于首字母大写触发的英文单词组字态
   bool capitalEnglishCompose = false;  // 开关：中文模式下 Shift+字母是否进入英文单词模式
@@ -61,6 +69,19 @@ struct KeyDecision {
   KeyAction action = KeyAction::Ignore;
   int slot = 0;  // SelectSlot 用：当前页里的格号（0 起）
 };
+
+struct CandidateCursor {
+  int page = 0;
+  int highlighted = 0;
+};
+
+/** 把候选页码与页内高亮位置夹紧到合法范围。 */
+CandidateCursor clampCandidateCursor(CandidateCursor cursor, int total,
+                                     int pageSize);
+
+/** 按步长移动候选游标（页首/页尾自动跨页），返回是否发生位移。 */
+bool moveCandidateCursor(CandidateCursor &cursor, int delta, int total,
+                         int pageSize);
 
 KeyDecision decideKey(const KeyInput &input);
 

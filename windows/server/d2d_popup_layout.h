@@ -274,6 +274,10 @@ PopupLayout computePopupLayoutStyled(const PopupState& state,
                                      PopupHitTarget hovered = {},
                                      PopupHitTarget pressed = {});
 
+// Resolves whether the popup actually renders vertically after accounting for
+// image-skin fallback when a skin package only provides one orientation.
+bool resolvePopupIsVertical(const SkinConfig& cfg, const SkinPackage* pkg);
+
 PopupHitTarget hitTestPopup(const PopupLayout& layout, float xPx, float yPx);
 
 }  // namespace zg::server

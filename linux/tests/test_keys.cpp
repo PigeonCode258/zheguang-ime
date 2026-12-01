@@ -37,11 +37,14 @@ int main() {
     auto decision = zg::decideKey(key);
     check("数字选词", decision.action == KeyAction::SelectSlot && decision.slot == 2);
   }
-  {  // 组字中空格选首选
+  {  // 组字中空格选当前高亮项（默认第 0 格，游标移动后按 highlightedSlot 选）
     auto key = input(KeyKind::Space);
     key.composing = true;
     auto decision = zg::decideKey(key);
     check("空格选首选", decision.action == KeyAction::SelectSlot && decision.slot == 0);
+    key.highlightedSlot = 2;
+    decision = zg::decideKey(key);
+    check("空格选当前高亮格", decision.action == KeyAction::SelectSlot && decision.slot == 2);
   }
   {  // 组字中回车原文上屏
     auto key = input(KeyKind::Enter);
@@ -202,6 +205,75 @@ int main() {
           capsShift.sym == 'a' && capsShift.shift);
     auto digit = zg::forwardAsciiKey('1', false, false);
     check("数字原样", digit.sym == '1' && !digit.shift);
+  }
+  {  // 方向键选词：非组字透传；横向左右选词/上下吞键；垂直上下选词/左右吞键；Shift或无候选吞键
+    check("非组字左键直通", zg::decideKey(input(KeyKind::Left)).action == KeyAction::Ignore);
+    check("非组字右键直通", zg::decideKey(input(KeyKind::Right)).action == KeyAction::Ignore);
+    check("非组字上键直通", zg::decideKey(input(KeyKind::Up)).action == KeyAction::Ignore);
+    check("非组字下键直通", zg::decideKey(input(KeyKind::Down)).action == KeyAction::Ignore);
+
+    auto hLeft = input(KeyKind::Left);
+    hLeft.composing = true;
+    hLeft.verticalCandidates = false;
+    check("横向左键前移", zg::decideKey(hLeft).action == KeyAction::PrevCandidate);
+    auto hRight = input(KeyKind::Right);
+    hRight.composing = true;
+    hRight.verticalCandidates = false;
+    check("横向右键后移", zg::decideKey(hRight).action == KeyAction::NextCandidate);
+    auto hUp = input(KeyKind::Up);
+    hUp.composing = true;
+    hUp.verticalCandidates = false;
+    check("横向上键吞掉", zg::decideKey(hUp).action == KeyAction::Swallow);
+    auto hDown = input(KeyKind::Down);
+    hDown.composing = true;
+    hDown.verticalCandidates = false;
+    check("横向下键吞掉", zg::decideKey(hDown).action == KeyAction::Swallow);
+
+    auto vUp = input(KeyKind::Up);
+    vUp.composing = true;
+    vUp.verticalCandidates = true;
+    check("垂直上键前移", zg::decideKey(vUp).action == KeyAction::PrevCandidate);
+    auto vDown = input(KeyKind::Down);
+    vDown.composing = true;
+    vDown.verticalCandidates = true;
+    check("垂直下键后移", zg::decideKey(vDown).action == KeyAction::NextCandidate);
+    auto vLeft = input(KeyKind::Left);
+    vLeft.composing = true;
+    vLeft.verticalCandidates = true;
+    check("垂直左键吞掉", zg::decideKey(vLeft).action == KeyAction::Swallow);
+    auto vRight = input(KeyKind::Right);
+    vRight.composing = true;
+    vRight.verticalCandidates = true;
+    check("垂直右键吞掉", zg::decideKey(vRight).action == KeyAction::Swallow);
+
+    auto noCands = input(KeyKind::Right);
+    noCands.composing = true;
+    noCands.hasCandidates = false;
+    check("组字无候选方向键吞掉", zg::decideKey(noCands).action == KeyAction::Swallow);
+
+    auto shiftArrow = input(KeyKind::Right);
+    shiftArrow.composing = true;
+    shiftArrow.shift = true;
+    check("组字 Shift+方向键吞掉", zg::decideKey(shiftArrow).action == KeyAction::Swallow);
+  }
+  {  // 候选游标夹紧与跨页移动
+    const auto clampedEmpty = zg::clampCandidateCursor({2, 3}, 0, 5);
+    check("空列表游标归零", clampedEmpty.page == 0 && clampedEmpty.highlighted == 0);
+
+    const auto clampedTail = zg::clampCandidateCursor({1, 4}, 7, 5);
+    check("末页越界高亮夹紧", clampedTail.page == 1 && clampedTail.highlighted == 1);
+
+    const auto clampedPageOob = zg::clampCandidateCursor({5, 2}, 7, 5);
+    check("越界页码回首页", clampedPageOob.page == 0 && clampedPageOob.highlighted == 2);
+
+    zg::CandidateCursor cur{0, 0};
+    check("首页首项前移不越界", !zg::moveCandidateCursor(cur, -1, 7, 5) && cur.page == 0 && cur.highlighted == 0);
+    check("页内后移", zg::moveCandidateCursor(cur, 1, 7, 5) && cur.page == 0 && cur.highlighted == 1);
+    cur = {0, 4};
+    check("页尾后移自动翻到下一页第0项", zg::moveCandidateCursor(cur, 1, 7, 5) && cur.page == 1 && cur.highlighted == 0);
+    check("跨页前移回到上一页末项", zg::moveCandidateCursor(cur, -1, 7, 5) && cur.page == 0 && cur.highlighted == 4);
+    cur = {1, 1};
+    check("末页末项后移不越界", !zg::moveCandidateCursor(cur, 1, 7, 5) && cur.page == 1 && cur.highlighted == 1);
   }
 
   if (failures == 0) {

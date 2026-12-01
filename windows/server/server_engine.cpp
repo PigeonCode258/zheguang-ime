@@ -29,6 +29,7 @@
 #include "core/text.h"
 #include "core/user_words.h"
 #include "engine/rime_engine.h"
+#include "skin_settings.h"
 
 namespace zg::server {
 namespace {
@@ -576,6 +577,7 @@ void ServerEngine::maybeReloadSettings(bool forceContentCheck) {
           s.literals.empty()) {
         applySchema(s, /*resetAscii=*/false);
         s.page = 0;
+        s.highlighted = 0;
       }
     });
   }
@@ -874,9 +876,16 @@ std::string ServerEngine::currentPreedit(const SessionState& s) const {
   return composingDisplay(s, snapshot.preedit, input);
 }
 
+bool ServerEngine::isVerticalCandidateList() const {
+  const bool configuredVertical =
+      normalizeSkinOrientation(settings_.extraValue("skin_orientation")) == "vertical";
+  return popup_ ? popup_->effectiveVerticalLayout(configuredVertical) : configuredVertical;
+}
+
 void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
                                          std::string& outPreedit,
-                                         bool reuseAssembled) {
+                                         bool reuseAssembled,
+                                         bool expandLookahead) {
   auto& rime = zg::RimeEngine::instance();
   const std::string input = rime.input(s.rimeSession);
   const bool asciiMode = rime.getOption(s.rimeSession, "ascii_mode");
@@ -889,9 +898,10 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
           s.englishWord, std::max(settings_.candidateLimit, 40));
       s.spelledInput = s.englishWord;
     }
-    if (s.page * pageSize >= static_cast<int>(s.assembled.size())) {
-      s.page = 0;
-    }
+    const zg::CandidateCursor clamped = zg::clampCandidateCursor(
+        {s.page, s.highlighted}, static_cast<int>(s.assembled.size()), pageSize);
+    s.page = clamped.page;
+    s.highlighted = clamped.highlighted;
     const bool inlineMode = useInlinePreedit(s);
     outPreedit = inlineMode ? s.englishWord : std::string();
     outShowPopup = true;
@@ -903,6 +913,7 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
       ps.caretRect = s.caretRect;
       ps.preedit = inlineMode ? std::string() : s.englishWord;
       ps.preeditCaretBytes = static_cast<uint32_t>(ps.preedit.size());
+      ps.highlightedIndex = s.highlighted;
       ps.page = s.page;
       const int total = static_cast<int>(s.assembled.size());
       ps.totalPages = (total + pageSize - 1) / pageSize;
@@ -937,11 +948,11 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
     const int needed = (s.page + 2) * pageSize;
     zg::RimeSnapshot snapshot;
 
-    // Fast path for page flips / focus restoration when assembled candidates already cover
-    // the requested page + lookahead (avoids redundant Rime snapshot + UserWords + probes).
+    // Fast path for cursor moves / page flips / focus restoration when assembled candidates
+    // already cover the requested page + lookahead (avoids redundant Rime snapshot + probes).
     const bool canReuse = reuseAssembled && s.spelledInput == input &&
                           !s.assembled.empty() &&
-                          static_cast<int>(s.assembled.size()) >= needed;
+                          (!expandLookahead || static_cast<int>(s.assembled.size()) >= needed);
     if (canReuse) {
       snapshot = rime.snapshot(s.rimeSession, 0);
     } else {
@@ -1012,9 +1023,10 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
       s.demote.setApplied(demotedApplied);
       s.spelledInput = input;
     }
-    if (s.page * pageSize >= static_cast<int>(s.assembled.size())) {
-      s.page = 0;
-    }
+    const zg::CandidateCursor clamped = zg::clampCandidateCursor(
+        {s.page, s.highlighted}, static_cast<int>(s.assembled.size()), pageSize);
+    s.page = clamped.page;
+    s.highlighted = clamped.highlighted;
 
     bool selected = false;
     const std::string display = composingDisplay(s, snapshot.preedit, input, &selected);
@@ -1033,6 +1045,7 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
       ps.caretRect = s.caretRect;
       ps.preedit = inlineMode ? std::string() : display;
       ps.preeditCaretBytes = static_cast<uint32_t>(ps.preedit.size());
+      ps.highlightedIndex = s.highlighted;
       ps.page = s.page;
       const int total = static_cast<int>(s.assembled.size());
       ps.totalPages = (total + pageSize - 1) / pageSize;
@@ -1066,6 +1079,7 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
     const bool inlineMode = useInlinePreedit(s);
     s.assembled.clear();
     s.page = 0;
+    s.highlighted = 0;
     s.fetchLimit = 0;
     s.spelledInput.clear();
     if (inlineMode) {
@@ -1096,6 +1110,7 @@ void ServerEngine::updateSessionAndPopup(SessionState& s, bool& outShowPopup,
 
   s.assembled.clear();
   s.page = 0;
+  s.highlighted = 0;
   s.fetchLimit = 0;
   s.spelledInput.clear();
   s.literals.clear();
@@ -1195,9 +1210,15 @@ bool ServerEngine::deleteCandidateSlot(SessionState& s, int localIndex) {
 }
 
 std::string ServerEngine::commitFirstCandidate(SessionState& s) {
+  const int pageSize = std::max(1, settings_.pageSize);
   if (!s.englishWord.empty()) {
+    const int slot = s.assembled.empty()
+                         ? 0
+                         : std::clamp(s.page * pageSize + s.highlighted, 0,
+                                      static_cast<int>(s.assembled.size()) - 1);
     const std::string out =
-        !s.assembled.empty() ? s.assembled.front().text : s.englishWord;
+        !s.assembled.empty() ? s.assembled[static_cast<size_t>(slot)].text
+                             : s.englishWord;
     recordCommit(out, true);
     if (zg::EnglishLearned::isPureEnglish(out)) {
       zg::EnglishLearned::instance().learn(out);
@@ -1208,6 +1229,7 @@ std::string ServerEngine::commitFirstCandidate(SessionState& s) {
     s.englishWord.clear();
     s.assembled.clear();
     s.page = 0;
+    s.highlighted = 0;
     s.fetchLimit = 0;
     s.spelledInput.clear();
     s.literals.clear();
@@ -1219,7 +1241,9 @@ std::string ServerEngine::commitFirstCandidate(SessionState& s) {
   if (s.assembled.empty()) {
     return {};
   }
-  const zg::Candidate first = s.assembled.front();
+  const int slot = std::clamp(s.page * pageSize + s.highlighted, 0,
+                              static_cast<int>(s.assembled.size()) - 1);
+  const zg::Candidate first = s.assembled[static_cast<size_t>(slot)];
   s.spelledInput = rime.input(s.rimeSession);
   bool splitWord = false;
   const std::string trailing =
@@ -1251,7 +1275,7 @@ std::string ServerEngine::commitFirstCandidate(SessionState& s) {
     zg::EnglishLearned::instance().learn(first.text);
   }
   s.directEnglish.reset();
-  if (!splitWord && !first.text.empty()) {
+  if (slot == 0 && !splitWord && !first.text.empty()) {
     s.demote.onTopCommit(first.text, trailing);
   } else {
     s.demote.onNonTopCommit();
@@ -1259,6 +1283,7 @@ std::string ServerEngine::commitFirstCandidate(SessionState& s) {
   s.smartPunct.onTextCommitted(out);
   s.assembled.clear();
   s.page = 0;
+  s.highlighted = 0;
   s.fetchLimit = 0;
   s.spelledInput.clear();
   s.literals.clear();
@@ -1284,6 +1309,7 @@ bool ServerEngine::selectSlot(SessionState& s, int slot, std::string& outCommitt
     s.englishWord.clear();
     s.assembled.clear();
     s.page = 0;
+    s.highlighted = 0;
     s.fetchLimit = 0;
     s.spelledInput.clear();
     s.literals.clear();
@@ -1352,6 +1378,7 @@ bool ServerEngine::selectSlot(SessionState& s, int slot, std::string& outCommitt
     }
     s.assembled.clear();
     s.page = 0;
+    s.highlighted = 0;
     s.fetchLimit = 0;
     s.spelledInput.clear();
     s.literals.clear();
@@ -1364,6 +1391,7 @@ bool ServerEngine::selectSlot(SessionState& s, int slot, std::string& outCommitt
       }
     }
     s.page = 0;
+    s.highlighted = 0;
     s.fetchLimit = 0;
     bool showPopup = false;
     std::string preedit;
@@ -1387,6 +1415,7 @@ std::string ServerEngine::commitRaw(SessionState& s) {
     s.literals.clear();
     s.assembled.clear();
     s.page = 0;
+    s.highlighted = 0;
     s.fetchLimit = 0;
     s.spelledInput.clear();
     clearPicked(s);
@@ -1422,6 +1451,7 @@ std::string ServerEngine::commitRaw(SessionState& s) {
   s.literals.clear();
   s.assembled.clear();
   s.page = 0;
+  s.highlighted = 0;
   s.fetchLimit = 0;
   s.spelledInput.clear();
   clearPicked(s);
@@ -1448,6 +1478,7 @@ std::string ServerEngine::commitComposing(SessionState& s) {
   s.literals.clear();
   s.assembled.clear();
   s.page = 0;
+  s.highlighted = 0;
   s.fetchLimit = 0;
   s.spelledInput.clear();
   clearPicked(s);
@@ -1471,6 +1502,7 @@ std::string ServerEngine::commitPreview(SessionState& s) {
           if (rime.input(s.rimeSession).empty()) {
             s.assembled.clear();
             s.page = 0;
+            s.highlighted = 0;
             s.fetchLimit = 0;
             s.spelledInput.clear();
             s.literals.clear();
@@ -1498,6 +1530,7 @@ void ServerEngine::clearCompositionState(SessionState& s) {
   s.spelledInput.clear();
   s.assembled.clear();
   s.page = 0;
+  s.highlighted = 0;
   s.fetchLimit = 0;
   s.tapModVk = 0;
   clearPicked(s);
@@ -1927,6 +1960,7 @@ void ServerEngine::prevPageFromPopup(uint64_t sessionId) {
     return;
   }
   --s->page;
+  s->highlighted = 0;
   bool showPopup = false;
   std::string preedit;
   updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
@@ -1943,6 +1977,7 @@ void ServerEngine::nextPageFromPopup(uint64_t sessionId) {
     return;
   }
   ++s->page;
+  s->highlighted = 0;
   bool showPopup = false;
   std::string preedit;
   updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
@@ -2040,6 +2075,7 @@ void ServerEngine::switchInputModeFromMenu(bool asciiMode, const std::string& sc
       if (schemaChanged) {
         applySchema(s, /*resetAscii=*/false);
         s.page = 0;
+        s.highlighted = 0;
       } else {
         rime.setOption(s.rimeSession, "ascii_mode", asciiMode);
       }
@@ -2433,6 +2469,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
         if (s->appliedDeployGen != currentGen || s->appliedSchema != settings_.schema) {
           applySchema(*s, /*resetAscii=*/false);
           s->page = 0;
+          s->highlighted = 0;
         } else {
           rime.setOption(s->rimeSession, "traditional", settings_.traditional);
           rime.setOption(s->rimeSession, "emoji", settings_.emoji);
@@ -2471,6 +2508,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
         s->smartPunct.clearSuppression();
         publishTrayMenuState();
         s->page = 0;
+        s->highlighted = 0;
         updateSessionAndPopup(*s, outShowPopup, outPreedit);
         resp.eaten = 1;
       };
@@ -2618,6 +2656,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
                                                 tk.vkCode)) {
             if (s->page > 0) {
               --s->page;
+              s->highlighted = 0;
               updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
             }
             resp.eaten = 1;
@@ -2629,6 +2668,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
                                                 tk.vkCode)) {
             if ((s->page + 1) * pageSize < total) {
               ++s->page;
+              s->highlighted = 0;
               updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
             }
             resp.eaten = 1;
@@ -2640,7 +2680,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
             !s->assembled.empty()) {
           const std::string& delSpec = settings_.deleteCandidateShortcut;
           bool matchedDelete = false;
-          int localIdx = 0;
+          int localIdx = s->highlighted;
           if (delSpec == "both" || delSpec == "ctrl_digits") {
             if (tk.ctrl && !tk.alt && !tk.super && !tk.shift) {
               if (tk.vkCode >= '1' && tk.vkCode <= '9') {
@@ -2706,6 +2746,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
           std::string preedit = currentPreedit(*s);
           if (s->page > 0) {
             --s->page;
+            s->highlighted = 0;
             updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
           }
           resp.eaten = 1;
@@ -2719,6 +2760,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
           std::string preedit = currentPreedit(*s);
           if ((s->page + 1) * pageSize < total) {
             ++s->page;
+            s->highlighted = 0;
             updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
           }
           resp.eaten = 1;
@@ -2741,6 +2783,8 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
       probe.hasCandidates = !s->assembled.empty();
       probe.hasNextPage = (s->page + 1) * pageSize < total;
       probe.hasPrevPage = s->page > 0;
+      probe.verticalCandidates = isVerticalCandidateList();
+      probe.highlightedSlot = s->highlighted;
       probe.shift = tk.shift;
       probe.ctrl = tk.ctrl;
       probe.alt = tk.alt;
@@ -2764,6 +2808,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
           if (tk.sym == kSymBackSpace) {
             s->englishWord.pop_back();
             s->page = 0;
+            s->highlighted = 0;
             bool showPopup = false;
             std::string preedit;
             updateSessionAndPopup(*s, showPopup, preedit);
@@ -2778,6 +2823,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
             s->demote.onComposingInput();
             s->smartPunct.onComposingInput();
             s->page = 0;
+            s->highlighted = 0;
             bool showPopup = false;
             std::string preedit;
             updateSessionAndPopup(*s, showPopup, preedit);
@@ -2794,6 +2840,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
           s->demote.onComposingInput();
           s->smartPunct.onComposingInput();
           s->page = 0;
+          s->highlighted = 0;
           bool showPopup = false;
           std::string preedit;
           updateSessionAndPopup(*s, showPopup, preedit);
@@ -2822,6 +2869,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
         s->literals.push_back(std::move(lit));
         recordKeySym(tk.sym);
         s->page = 0;
+        s->highlighted = 0;
         bool showPopup = false;
         std::string preedit;
         updateSessionAndPopup(*s, showPopup, preedit);
@@ -2836,6 +2884,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
         s->literals.pop_back();
         recordKeySym(tk.sym);
         s->page = 0;
+        s->highlighted = 0;
         bool showPopup = false;
         std::string preedit;
         updateSessionAndPopup(*s, showPopup, preedit);
@@ -2912,6 +2961,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
 
         case zg::KeyAction::NextPage: {
           ++s->page;
+          s->highlighted = 0;
           bool showPopup = false;
           std::string preedit;
           updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
@@ -2922,9 +2972,29 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
 
         case zg::KeyAction::PrevPage: {
           --s->page;
+          s->highlighted = 0;
           bool showPopup = false;
           std::string preedit;
           updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true);
+          resp.eaten = 1;
+          fillFlags(showPopup, preedit);
+          return encodeFrame(OP_KEY_EVENT, kFlagNone, s->sessionId, encodeKeyEventResponse(resp));
+        }
+
+        case zg::KeyAction::NextCandidate:
+        case zg::KeyAction::PrevCandidate: {
+          const int prevPage = s->page;
+          zg::CandidateCursor cursor{s->page, s->highlighted};
+          const int delta =
+              (decision.action == zg::KeyAction::NextCandidate) ? 1 : -1;
+          bool showPopup = hasPopupContent(*s);
+          std::string preedit = currentPreedit(*s);
+          if (zg::moveCandidateCursor(cursor, delta, total, pageSize)) {
+            s->page = cursor.page;
+            s->highlighted = cursor.highlighted;
+            updateSessionAndPopup(*s, showPopup, preedit, /*reuseAssembled=*/true,
+                                  /*expandLookahead=*/(s->page != prevPage));
+          }
           resp.eaten = 1;
           fillFlags(showPopup, preedit);
           return encodeFrame(OP_KEY_EVENT, kFlagNone, s->sessionId, encodeKeyEventResponse(resp));
@@ -2946,6 +3016,7 @@ std::vector<uint8_t> ServerEngine::handleRequest(uint64_t connectionId,
           const int mask = tk.shift ? 1 : 0;
           if (rime.processKey(s->rimeSession, static_cast<int>(tk.sym), mask)) {
             s->page = 0;
+            s->highlighted = 0;
             bool showPopup = false;
             std::string preedit;
             updateSessionAndPopup(*s, showPopup, preedit);

@@ -47,6 +47,12 @@ class D2dPopupWindow final : public IPopupPresenter, private ITextMeasurer {
   void update(const PopupState& state) override;
   void hide() override;
   void onSkinSettingsChanged() override;
+  bool effectiveVerticalLayout(bool configuredVertical) const override {
+    if (!skinPackage_.has_value()) {
+      return configuredVertical;
+    }
+    return resolvePopupIsVertical(skinConfig_, &(*skinPackage_));
+  }
   void warmupForCaret(const ipc::WireRect& caret) override;
   void warmup();
   bool snapshotFrame(uint64_t sessionId,
