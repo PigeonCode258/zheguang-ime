@@ -126,7 +126,11 @@ function Build-Dep {
         "-DCMAKE_INSTALL_PREFIX=$Prefix",
         "-DCMAKE_PREFIX_PATH=$Prefix",
         "-DCMAKE_INCLUDE_PATH=$Prefix/include",
-        "-DCMAKE_LIBRARY_PATH=$Prefix/lib"
+        "-DCMAKE_LIBRARY_PATH=$Prefix/lib",
+        "-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=$Prefix/include",
+        "-DCMAKE_C_STANDARD_INCLUDE_DIRECTORIES=$Prefix/include",
+        "-DCMAKE_EXE_LINKER_FLAGS_INIT=/LIBPATH:$Prefix/lib",
+        "-DCMAKE_SHARED_LINKER_FLAGS_INIT=/LIBPATH:$Prefix/lib"
     ) + $ExtraArgs
     Invoke-Checked { cmake @cmakeArgs }
     Invoke-Checked { cmake --build $bdir --config Release --target install --parallel }
