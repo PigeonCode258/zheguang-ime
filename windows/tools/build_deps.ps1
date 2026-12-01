@@ -141,6 +141,7 @@ if (-not (Test-Path "$Prefix\lib\zlibstatic.lib")) {
         "-DZLIB_BUILD_EXAMPLES=OFF",
         "-DBUILD_SHARED_LIBS=OFF"
     )
+    Remove-Item -Force -ErrorAction SilentlyContinue "$Prefix\lib\zlib.lib", "$Prefix\bin\zlib.dll"
 }
 if (-not (Test-Path "$Prefix\lib\glog.lib")) {
     Build-Dep "glog" "$SrcDir\librime\deps\glog" @(
@@ -153,6 +154,8 @@ if (-not (Test-Path "$Prefix\lib\glog.lib")) {
 if (-not (Test-Path "$Prefix\lib\yaml-cpp.lib")) {
     Build-Dep "yaml-cpp" "$SrcDir\librime\deps\yaml-cpp" @(
         "-DBUILD_SHARED_LIBS=OFF",
+        "-DMSVC_SHARED_RT=OFF",
+        "-DYAML_MSVC_SHARED_RT=OFF",
         "-DYAML_CPP_BUILD_TESTS=OFF",
         "-DYAML_CPP_BUILD_TOOLS=OFF",
         "-DYAML_CPP_BUILD_CONTRIB=OFF",
@@ -184,6 +187,8 @@ if (-not (Test-Path "$Prefix\lib\marisa.lib")) {
 if (-not (Test-Path "$Prefix\lib\opencc.lib")) {
     $pyExe = (Get-Command python -ErrorAction SilentlyContinue).Source
     $openccArgs = @(
+        "-DCMAKE_CXX_STANDARD=17",
+        "-DCMAKE_CXX_STANDARD_REQUIRED=ON",
         "-DBUILD_SHARED_LIBS=OFF",
         "-DENABLE_GTEST=OFF",
         "-DENABLE_BENCHMARK=OFF",
@@ -197,6 +202,9 @@ if (-not (Test-Path "$Prefix\lib\opencc.lib")) {
 }
 if (-not ((Test-Path "$Prefix\lib\rime.lib") -or (Test-Path "$Prefix\lib\librime.lib"))) {
     Build-Dep "librime" "$SrcDir\librime" @(
+        "-DBoost_NO_BOOST_CMAKE=ON",
+        "-DBoost_NO_SYSTEM_PATHS=ON",
+        "-DBOOST_ROOT=$BoostInc",
         "-DBoost_INCLUDE_DIR=$BoostInc",
         "-DBUILD_SHARED_LIBS=OFF",
         "-DBUILD_STATIC=ON",
